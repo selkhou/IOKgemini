@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+  <meta name="theme-color" content="#0C0D0F"/>
+  <meta name="mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="IOK"/>
+  <title>Instant Offer Konect</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+    html,body,#root{height:100%;background:#101115;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;}
+    input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;}
+    ::-webkit-scrollbar{display:none;}
+    #splash-loader{position:fixed;inset:0;background:#0C0D0F;display:flex;align-items:center;justify-content:center;z-index:9999;transition:opacity 0.6s;}
+    .leaflet-container{background:#e8e0d8!important; border-radius: 12px;}
+    .iok-popup .leaflet-popup-content-wrapper{background:#1C1F23;color:#F7F8F9;border:1px solid rgba(255,255,255,0.1);border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,0.5);}
+    .iok-popup .leaflet-popup-tip{background:#1C1F23;}
+    .iok-popup .leaflet-popup-content{margin:12px 16px;font-size:14px;line-height:1.5;}
+    .leaflet-control-zoom a{background:#1C1F23!important;color:#F7F8F9!important;border:1px solid rgba(255,255,255,0.12)!important;}
+    .leaflet-control-attribution{font-size:10px;background:rgba(0,0,0,0.6)!important;color:#aaa!important;}
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  </style>
+</head>
+<body>
+  <div id="splash-loader">
+    <div style="width:80px;height:80px;border-radius:24px;background:linear-gradient(135deg,#FF5C3A,#FF8C42);display:flex;align-items:center;justify-content:center;font-size:38px;box-shadow:0 12px 40px rgba(255,92,58,0.4);">⚡</div>
+  </div>
+  <div id="root"></div>
+
+  <script>
+    var IOK_ERRORS = [];
+    window.onerror = function(msg, src, line, col, err) {
+      IOK_ERRORS.push({msg:msg, src:src, line:line, err:err?err.stack:""});
+      var el = document.getElementById("splash-loader");
+      if(el) {
+        el.style.opacity="1"; el.style.display="flex"; el.style.alignItems="flex-start"; el.style.overflowY="auto";
+        var srcShort = (src||"").split("/").pop();
+        var stack = err&&err.stack ? err.stack.substring(0,300) : "";
+        el.innerHTML = '<div style="padding:24px;width:100%;max-width:400px;">'
+          + '<div style="font-size:36px;text-align:center;margin-bottom:12px;">⚠️</div>'
+          + '<div style="color:#FF5C3A;font-size:15px;font-weight:700;margin-bottom:10px;text-align:center;">Erreur</div>'
+          + '<div style="background:#1C1F23;border:1px solid rgba(255,92,58,0.3);border-radius:10px;padding:12px;margin-bottom:10px;">'
+          + '<div style="color:#F7F8F9;font-size:12px;font-weight:600;margin-bottom:4px;">Message :</div>'
+          + '<div style="color:#9CA3AF;font-size:11px;word-break:break-all;line-height:1.5;">' + msg + '</div>'
+          + '</div>'
+          + '</div>';
+      }
+      return false;
+    };
+  </script>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script>
+    var SUPABASE_URL = "https://ghwozyzlhcmuhneumasv.supabase.co";
+    var SUPABASE_KEY = "sb_publishable_YrvKfDbW6S4Ls0WQeamcHg_dkch_k0R";
+    window.IOK_DB = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    window.IOK_PARAMS = { test_mode: true, duree_dispo_min: 30, duree_resa_min: 30, delai_arrivee_min: 5, alerte_orange_min: 10 };
+  </script>
+
+  <script type="text/babel">
+const { useState, useEffect, useRef, useCallback, useMemo } = React;
+
+const C = {
+  bg:"#101115", surface:"#1A1C21", card:"#22262B", border:"rgba(255,255,255,0.06)",
+  accent:"#FF5C3A", accentSoft:"rgba(255,92,58,0.12)", accentGlow:"rgba(255,92,58,0.25)",
+  gold:"#F5A623", green:"#22C55E", greenSoft:"rgba(34,197,94,0.12)",
+  red:"#EF4444", text:"#F7F8F9", muted:"#6B7280", sub:"#9CA3AF",
+  shadowSm: "0 2px 8px rgba(0,0,0,0.3)", shadowMd: "0 4px 16px rgba(0,0,0,0.4)", shadowLg: "0 8px 30px rgba(0,0,0,0.5)",
+  radiusSm: 8, radiusMd: 12, radiusLg: 20
+};
+
+const CITIES = [
+  {id:"annecy", name:"Annecy", lat:45.8992, lng:6.1294, zoom:15},
+  {id:"paris", name:"Paris", lat:48.8566, lng:2.3522, zoom:14},
+  {id:"lyon", name:"Lyon", lat:45.7640, lng:4.8357, zoom:14},
+  {id:"geneve", name:"Genève", lat:46.2044, lng:6.1432, zoom:14}
+];
+
+const CUISINES = ["Française","Italienne","Japonaise","Chinoise","Américaine","Végétarienne","Bistrot","Pizzeria","Burger","Sushi"];
+const FIABILITE = {
+  tres_fiable: { label:"⭐ Très fiable", color:"#22c55e", bg:"rgba(34,197,94,0.12)" },
+  fiable:      { label:"✓ Fiable",       color:"#f5a623", bg:"rgba(245,166,35,0.12)" },
+  nouveau:     { label:"🆕 Nouveau",     color:"#60a5fa", bg:"rgba(96,165,250,0.12)" },
+  none:        { label:"Non partenaire", color:"#6b7280", bg:"rgba(107,114,128,0.1)" }
+};
+
+function fmt(ms){if(!ms||ms<=0)return"00:00";const m=Math.floor(ms/60000),s=Math.floor((ms%60000)/1000);return`${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;}
+function Stars({r}){return <span style={{color:C.gold,fontSize:13}}>{"★".repeat(Math.round(r||5))}</span>;}
+function BackBtn({onBack,label="Retour"}){return <button onClick={onBack} style={{background:"transparent",border:"none",color:C.sub,fontSize:14,fontWeight:600,cursor:"pointer"}}>‹ {label}</button>;}
+function IOKLogo({size="md", style={}}){
+  const s = size==="sm"?32:size==="lg"?80:48;
+  return <svg width={s} height={s} viewBox={`0 0 ${s} ${s}`} style={{display:"block",...style}}><rect width={s} height={s} rx={s*0.25} fill="#F40000"/><path d={`M${s*0.5},${s*0.1} L${s*0.2},${s*0.6} L${s*0.5},${s*0.6} L${s*0.4},${s*0.9} L${s*0.8},${s*0.4} L${s*0.5},${s*0.4} Z`} fill="#39FF14"/></svg>;
+}
+
+function PageShell({onBack,backLabel,topSlot,children}){
+  return(
+    <div style={{minHeight:"100vh",background:C.bg,display:"flex",flexDirection:"column"}}>
+      <div style={{padding:"52px 20px 12px",background:`linear-gradient(180deg,rgba(255,92,58,0.05),transparent)`}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>{onBack&&<BackBtn onBack={onBack} label={backLabel}/>}</div>
+        {topSlot}
+      </div>
+      <div style={{flex:1,padding:"0 16px 40px"}}>{children}</div>
+    </div>
+  );
+}
+
+function FBadge({label,active,onClick}){return <span onClick={onClick} style={{display:"inline-block",padding:"8px 16px",borderRadius:24,fontSize:13,fontWeight:600,cursor:"pointer",background:active?C.accentSoft:"rgba(255,255,255,0.04)",color:active?C.accent:C.muted,border:`1px solid ${active?C.accent:C.border}`,marginRight:6,whiteSpace:"nowrap"}}>{label}</span>;}
+function Btn({children,onClick,variant="primary",full=true}){
+  return <button onClick={onClick} style={{width:full?"100%":"auto",padding:"14px 0",borderRadius:16,border:"none",background:variant==="primary"?"linear-gradient(135deg,#FF5C3A,#FF8C42)":"#22262B",color:"white",fontSize:15,fontWeight:700,cursor:"pointer",boxShadow:variant==="primary"?`0 4px 14px ${C.accentGlow}`:"none"}}>{children}</button>;
+}
+
+/* ══ COMPOSANTS DE L'INTERFACE UBER EATS MODERNE ════════ */
+function BrandBarModern({cityName, cityId, showCityPicker, setShowCityPicker, onGeolocate, geoLocating}){
+  return(
+    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"8px 0",gap:12}}>
+      <IOKLogo size="sm" style={{borderRadius:10}}/>
+      <div style={{position:"relative", flex: 1}}>
+          <button onClick={()=>setShowCityPicker(v=>!v)} style={{display: "flex", gap: 6, alignItems: "center", border:"none", background: "rgba(255,255,255,0.04)", padding: "10px 16px", borderRadius: "24px", color: C.text, fontWeight: 700, fontSize: 15, width: "100%", cursor: "pointer"}}>
+            <span>📍</span><span style={{flex:1,textAlign:"left"}}>{cityName}</span>
+            <span style={{color:C.accent}}>{showCityPicker?"▲":"▾"}</span>
+          </button>
+      </div>
+    </div>
+  );
+}
+
+function RestaurantCard({r, selected, onClick}){
+  const ok = r.disponible && r.disponible_jusqu && new Date(r.disponible_jusqu) > new Date();
+  const tLeft = ok ? Math.max(0, new Date(r.disponible_jusqu) - new Date()) : 0;
+  const f = FIABILITE[r.fiabilite_statut||"nouveau"]||FIABILITE.nouveau;
+
+  return(
+    <div onClick={onClick} style={{background:C.surface,border:`1px solid ${selected?C.accent:C.border}`,borderRadius:20,marginBottom:16,cursor:"pointer",overflow:"hidden",boxShadow:C.shadowSm}}>
+      <div style={{height: 140, background: "#15171A", position: "relative"}}>
+        <div style={{width:"100%", height:"100%", display:"flex", alignItems:"center", justifyContent:"center", fontSize:70, position:"absolute"}}>{r.image_emoji||"🍽️"}</div>
+        <div style={{position:"absolute", inset:0, background: "linear-gradient(180deg, transparent 50%, rgba(0,0,0,0.8))"}}></div>
+        <div style={{position:"absolute", top:12, left:12}}>
+          <span style={{background:f.bg, color:f.color, fontSize:10, fontWeight:700, padding:"4px 8px", borderRadius:12}}>{f.label}</span>
+        </div>
+        <div style={{position:"absolute", bottom:12, right:12, background:ok?C.green:C.muted, color:"white", fontSize:11, fontWeight:800, padding:"4px 10px", borderRadius:12}}>
+          {ok?"🟢 DISPO":"⚫ COMPLET"}
+        </div>
+      </div>
+      <div style={{padding:16}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+            <span style={{color:C.text,fontWeight:800,fontSize:18}}>{r.nom}</span>
+            {r.note_google && <span style={{fontSize:13,color:C.text,fontWeight:700}}>⭐ {r.note_google}</span>}
+        </div>
+        <div style={{color:C.sub,fontSize:14,marginBottom:12}}>{(r.cuisines||[]).join(" · ")}</div>
+        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8, textAlign:"center"}}>
+            <div style={{background: C.bg, padding:8, borderRadius:12}}>
+                <div style={{color:ok?C.green:C.muted,fontWeight:700,fontSize:14,fontFamily:"monospace"}}>{ok?fmt(tLeft):"--:--"}</div>
+                <div style={{color:C.muted,fontSize:10}}>Reste</div>
+            </div>
+            <div style={{background: C.bg, padding:8, borderRadius:12}}>
+                <div style={{color:C.text,fontWeight:700,fontSize:14}}>{r.prix_moyen?`${r.prix_moyen}€`:"—"}</div>
+                <div style={{color:C.muted,fontSize:10}}>Prix moyen</div>
+            </div>
+            <div style={{background: C.bg, padding:8, borderRadius:12}}>
+                <div style={{color:C.text,fontWeight:700,fontSize:14}}>{ok?(r.grande_disponibilite?"Oui":"Standard"):"—"}</div>
+                <div style={{color:C.muted,fontSize:10}}>Places</div>
+            </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LeafletMapColored({restaurants, selected, onSelect, city, height=140}){
+  const mapRef = useRef(null);
+  const mapInstance = useRef(null);
+  const markersRef = useRef([]);
+
+  const cityObj = CITIES.find(c=>c.id===city)||CITIES[0];
+
+  useEffect(() => {
+    if(!mapInstance.current && mapRef.current){
+      mapInstance.current = L.map(mapRef.current, {zoomControl:false}).setView([cityObj.lat, cityObj.lng], cityObj.zoom);
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(mapInstance.current);
+    }
+  }, []);
+
+  useEffect(() => {
+    if(mapInstance.current){
+      mapInstance.current.setView([cityObj.lat, cityObj.lng], cityObj.zoom);
+    }
+  }, [city]);
+
+  useEffect(() => {
+    if(!mapInstance.current) return;
+    markersRef.current.forEach(m => m.remove());
+    markersRef.current = [];
+
+    restaurants.forEach(r => {
+      const ok = r.disponible && r.disponible_jusqu && new Date(r.disponible_jusqu) > new Date();
+      const marker = L.circleMarker([r.latitude, r.longitude], {
+        radius: selected?.id === r.id ? 12 : 8,
+        fillColor: ok ? C.green : C.red,
+        color: "#fff",
+        weight: 2,
+        fillOpacity: 0.9
+      }).addTo(mapInstance.current);
+
+      marker.on('click', () => onSelect(r));
+      markersRef.current.push(marker);
+    });
+  }, [restaurants, selected]);
+
+  return <div ref={mapRef} style={{width:"100%", height:height}} />;
+}
+
+function ClientSearchModern({onBook,onBack}){
+  const [city,setCity]=useState("annecy");
+  const [cityName,setCityName]=useState("Annecy");
+  const [restaurants,setRestaurants]=useState([]);
+  const [filter,setFilter]=useState({cuisine:"Toutes"});
+  const [selected,setSelected]=useState(null);
+  const [showCityPicker,setShowCityPicker]=useState(false);
+  const [loading,setLoading]=useState(true);
+
+  useEffect(()=>{
+    const loadIOK=async()=>{
+      setLoading(true);
+      try{
+        const cityObj=CITIES.find(c=>c.id===city)||CITIES[0];
+        const {data}=await window.IOK_DB.from("restaurants").select("*").ilike("ville", cityObj.name).eq("actif",true);
+        if(data) setRestaurants(data);
+      }catch(e){console.error(e);}
+      setLoading(false);
+    };
+    loadIOK();
+  },[city]);
+
+  const filtered = restaurants.filter(r => filter.cuisine === "Toutes" || (r.cuisines||[]).includes(filter.cuisine));
+
+  return(
+    <PageShell onBack={onBack} backLabel="Retour" topSlot={
+      <div>
+        <BrandBarModern cityName={cityName} cityId={city} showCityPicker={showCityPicker} setShowCityPicker={setShowCityPicker}/>
+        {showCityPicker && (
+          <div style={{background:C.card,borderRadius:12,padding:8,marginBottom:12,display:"flex",gap:6,overflowX:"auto"}}>
+            {CITIES.map(c=><button key={c.id} onClick={()=>{setCity(c.id);setCityName(c.name);setShowCityPicker(false);}} style={{background:C.bg,color:'white',border:'none',padding:'8px 12px',borderRadius:8}}>{c.name}</button>)}
+          </div>
+        )}
+        <div style={{height: 150, borderRadius:16, overflow:"hidden", marginBottom:12}}>
+          <LeafletMapColored restaurants={filtered} selected={selected} onSelect={setSelected} city={city} height={150}/>
+        </div>
+      </div>
+    }>
+      <div style={{display:"flex",overflowX:"auto",paddingBottom:12,marginBottom:12}}>
+        <FBadge label="⚠️ Toutes" active={filter.cuisine==="Toutes"} onClick={()=>setFilter({cuisine:"Toutes"})}/>
+        {CUISINES.map(c=><FBadge key={c} label={c} active={filter.cuisine===c} onClick={()=>setFilter({cuisine:c})}/>)}
+      </div>
+
+      {loading ? <div style={{color:'white',textAlign:'center',padding:20}}>Chargement...</div> : (
+        filtered.map(r=><RestaurantCard key={r.id} r={r} selected={selected?.id===r.id} onClick={()=>{setSelected(r); onBook(r);}}/>)
+      )}
+    </PageShell>
+  );
+}
+
+function Splash({onStart}){
+  return(
+    <div style={{minHeight:"100vh",background:"#0A0B0E",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"0 32px"}}>
+      <div style={{textAlign:"center",marginBottom:48}}>
+        <IOKLogo size="lg" style={{margin:"0 auto 20px"}}/>
+        <div style={{fontSize:28,fontWeight:900,color:"white"}}>Instant Offer Konect</div>
+      </div>
+      <Btn onClick={()=>onStart("client")}>⚡ Une table maintenant</Btn>
+    </div>
+  );
+}
+
+function App(){
+  const [screen,setScreen]=useState("splash");
+  const [br,setBr]=useState(null);
+  return(
+    <div style={{maxWidth:430,margin:"0 auto", background:C.bg, height:"100%"}}>
+      {screen==="splash"&&<Splash onStart={()=>setScreen("client-search-modern")}/>}
+      {screen==="client-search-modern"&&<ClientSearchModern onBack={()=>setScreen("splash")} onBook={(r)=>{alert("Réservation demandée chez "+r.nom);}}/>}
+    </div>
+  );
+}
+
+const root=ReactDOM.createRoot(document.getElementById("root"));
+root.render(<App/>);
+const loader=document.getElementById("splash-loader");
+if(loader) loader.style.display="none";
+  </script>
+</body>
+</html>
